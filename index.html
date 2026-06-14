@@ -1,0 +1,1012 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>LAST STAND</title>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Press+Start+2P&display=swap');
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body {
+      background: #000;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      height: 100vh;
+      overflow: hidden;
+    }
+    canvas {
+      display: block;
+      image-rendering: pixelated;
+      position: fixed !important;
+      top: 50% !important;
+      left: 50% !important;
+      transform: translate(-50%, -50%) !important;
+      margin: 0 !important;
+    }
+  </style>
+</head>
+<body>
+<script src="https://cdn.jsdelivr.net/npm/phaser@3.60.0/dist/phaser.min.js"></script>
+<script>
+const W = 800;
+const H = 600;
+const WALL = 44; // arena border inset
+
+// ─────────────────────────────────────────────
+//  AUDIO HELPER  (Web Audio API, no files)
+// ─────────────────────────────────────────────
+class SFX {
+  constructor() {
+    this.ctx = new (window.AudioContext || window.webkitAudioContext)();
+  }
+  _play(type, freq1, freq2, dur, vol, wave) {
+    try {
+      const ctx = this.ctx;
+      const o = ctx.createOscillator();
+      const g = ctx.createGain();
+      o.connect(g); g.connect(ctx.destination);
+      o.type = wave || 'square';
+      const t = ctx.currentTime;
+      o.frequency.setValueAtTime(freq1, t);
+      o.frequency.exponentialRampToValueAtTime(freq2, t + dur);
+      g.gain.setValueAtTime(vol, t);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+      o.start(t); o.stop(t + dur);
+    } catch(_) {}
+  }
+  shoot()  { this._play('shoot',  900,  200, 0.07, 0.06, 'square'); }
+  hit()    { this._play('hit',    180,   70, 0.10, 0.10, 'sawtooth'); }
+  hurt()   { this._play('hurt',   440,   80, 0.28, 0.18, 'sawtooth'); }
+  pickup() { this._play('pickup', 350,  900, 0.14, 0.09, 'sine'); }
+  explode(){ this._play('boom',   120,   30, 0.30, 0.15, 'sawtooth'); }
+  wave()   { this._play('wave',    80,  200, 0.40, 0.12, 'sine'); }
+  shield() { this._play('shld',   600,  900, 0.20, 0.12, 'sine'); }
+  nuke()   { this._play('nuke',    60,  800, 0.50, 0.18, 'sawtooth'); }
+  freeze() { this._play('frz',    800,  200, 0.30, 0.10, 'sine'); }
+}
+
+// ─────────────────────────────────────────────
+//  MENU SCENE
+// ─────────────────────────────────────────────
+class MenuScene extends Phaser.Scene {
+  constructor() { super('MenuScene'); }
+
+  create() {
+    this.showingHowTo = false;
+    this._bg();
+    this._dummies();
+    this._buildMain();
+    this._buildHowTo();
+  }
+
+  _buildMain() {
+    this.mainCont = this.add.container(0, 0);
+
+    const t1 = this.add.text(W/2, 140, 'LAST', {
+      fontFamily:'"Press Start 2P"', fontSize:'64px',
+      color:'#00ffff', stroke:'#003344', strokeThickness:8
+    }).setOrigin(0.5);
+
+    const t2 = this.add.text(W/2, 218, 'STAND', {
+      fontFamily:'"Press Start 2P"', fontSize:'64px',
+      color:'#ffffff', stroke:'#222244', strokeThickness:8
+    }).setOrigin(0.5);
+
+    const sub = this.add.text(W/2, 298, 'WAVE SURVIVAL', {
+      fontFamily:'"Press Start 2P"', fontSize:'11px', color:'#6688aa'
+    }).setOrigin(0.5);
+
+    const startTxt = this.add.text(W/2, 368, '— CLICK TO START —', {
+      fontFamily:'"Press Start 2P"', fontSize:'14px', color:'#ffff00'
+    }).setOrigin(0.5).setInteractive();
+    startTxt.on('pointerdown', () => this.scene.start('GameScene'));
+    this.tweens.add({ targets: startTxt, alpha: 0, duration: 550, yoyo: true, repeat: -1 });
+
+    const howBtn = this.add.text(W/2, 428, '?  HOW TO PLAY', {
+      fontFamily:'"Press Start 2P"', fontSize:'11px', color:'#4488aa'
+    }).setOrigin(0.5).setInteractive({ useHandCursor: true });
+    howBtn.on('pointerover', () => howBtn.setColor('#88ccee'));
+    howBtn.on('pointerout',  () => howBtn.setColor('#4488aa'));
+    howBtn.on('pointerdown', () => {
+      this.mainCont.setVisible(false);
+      this.howtoCont.setVisible(true);
+      this.showingHowTo = true;
+    });
+
+    const credit = this.add.text(W/2, H - 18, 'BUILT BY M ADHITYA  ·  REWRITE LABS', {
+      fontFamily:'"Press Start 2P"', fontSize:'7px', color:'#223344'
+    }).setOrigin(0.5);
+
+    this.mainCont.add([t1, t2, sub, startTxt, howBtn, credit]);
+  }
+
+  _buildHowTo() {
+    this.howtoCont = this.add.container(0, 0);
+    this.howtoCont.setVisible(false);
+
+    // Panel background
+    const panel = this.add.graphics();
+    panel.fillStyle(0x010c18, 0.97);
+    panel.fillRect(36, 26, W - 72, H - 52);
+    panel.lineStyle(1.5, 0x00ffff, 0.4);
+    panel.strokeRect(36, 26, W - 72, H - 52);
+
+    const title = this.add.text(W/2, 50, 'HOW TO PLAY', {
+      fontFamily:'"Press Start 2P"', fontSize:'15px',
+      color:'#00ffff', stroke:'#002233', strokeThickness:4
+    }).setOrigin(0.5);
+
+    // ── Controls
+    const c0 = this.add.text(60, 82, 'CONTROLS', {
+      fontFamily:'"Press Start 2P"', fontSize:'8px', color:'#557799'
+    });
+    const ctrlData = [['WASD','Move player'],['MOUSE','Aim direction'],['CLICK / HOLD','Shoot']];
+    const cObjs = ctrlData.flatMap(([k, v], i) => [
+      this.add.text(70,  100 + i*17, k, { fontFamily:'"Press Start 2P"', fontSize:'7px', color:'#ffee44' }),
+      this.add.text(220, 100 + i*17, v, { fontFamily:'"Press Start 2P"', fontSize:'7px', color:'#aabbcc' }),
+    ]);
+
+    // ── Enemies
+    const e0 = this.add.text(60, 158, 'ENEMIES', {
+      fontFamily:'"Press Start 2P"', fontSize:'8px', color:'#557799'
+    });
+    const enemyData = [
+      ['■ GRUNT',  '#ff4444', 'Slow. Charges straight at you.   10 pts'],
+      ['▲ RUNNER', '#ff8800', 'Fast. Zigzag movement.            20 pts'],
+      ['● TANK',   '#cc2222', 'Slow and tanky. Always drops loot.50 pts'],
+    ];
+    const eObjs = enemyData.flatMap(([n, col, d], i) => [
+      this.add.text(70,  176 + i*17, n, { fontFamily:'"Press Start 2P"', fontSize:'7px', color:col }),
+      this.add.text(210, 176 + i*17, d, { fontFamily:'"Press Start 2P"', fontSize:'7px', color:'#889aaa' }),
+    ]);
+
+    // ── Powerups
+    const p0 = this.add.text(60, 232, 'POWERUPS  —  dropped by enemies', {
+      fontFamily:'"Press Start 2P"', fontSize:'8px', color:'#557799'
+    });
+    const puData = [
+      ['+  HEALTH',      '#00ff66', 'Restore 1 HP'],
+      ['◎  SHIELD',      '#00ffff', 'Block the next hit'],
+      ['»  SPEED',       '#ffee00', '+50% move speed  (9s)'],
+      ['»» RAPID FIRE',  '#ff8800', 'Fire rate x2  (9s)'],
+      ['∴  TRIPLE SHOT', '#00ff88', '3-bullet spread  (9s)'],
+      ['✦  FREEZE',      '#44aaff', 'Enemies crawl at 25% speed  (6s)'],
+      ['★  NUKE',        '#ff44ff', 'Instantly wipes all enemies'],
+    ];
+    const pObjs = puData.flatMap(([n, col, d], i) => [
+      this.add.text(70,  250 + i*17, n, { fontFamily:'"Press Start 2P"', fontSize:'7px', color:col }),
+      this.add.text(255, 250 + i*17, d, { fontFamily:'"Press Start 2P"', fontSize:'7px', color:'#889aaa' }),
+    ]);
+
+    // ── Tips
+    const tip0 = this.add.text(60, 373, 'TIPS', {
+      fontFamily:'"Press Start 2P"', fontSize:'8px', color:'#557799'
+    });
+    const tips = [
+      '·  Tanks always drop a powerup — hunt them first.',
+      '·  Powerups expire in 9s. Use them, don\'t chase them.',
+      '·  Nuke is rare. Save it for a wave you\'re losing.',
+    ];
+    const tObjs = tips.map((t, i) => this.add.text(70, 390 + i*17, t, {
+      fontFamily:'"Press Start 2P"', fontSize:'7px', color:'#556677'
+    }));
+
+    // Back button
+    const back = this.add.text(W/2, 466, '←  BACK TO MENU', {
+      fontFamily:'"Press Start 2P"', fontSize:'11px', color:'#00ff88'
+    }).setOrigin(0.5).setInteractive({ useHandCursor: true });
+    back.on('pointerover', () => back.setColor('#ffffff'));
+    back.on('pointerout',  () => back.setColor('#00ff88'));
+    back.on('pointerdown', () => {
+      this.howtoCont.setVisible(false);
+      this.mainCont.setVisible(true);
+      this.showingHowTo = false;
+    });
+
+    this.howtoCont.add([panel, title, c0, ...cObjs, e0, ...eObjs, p0, ...pObjs, tip0, ...tObjs, back]);
+  }
+
+  _bg() {
+    this.add.rectangle(W / 2, H / 2, W, H, 0x020810);
+    const g = this.add.graphics();
+    g.lineStyle(1, 0x0a1428, 1);
+    for (let x = 0; x <= W; x += 40) g.lineBetween(x, 0, x, H);
+    for (let y = 0; y <= H; y += 40) g.lineBetween(0, y, W, y);
+  }
+
+  _dummies() {
+    this.ghosts = [];
+    for (let i = 0; i < 6; i++) {
+      const g = this.add.graphics();
+      g.fillStyle(0xff2222, 0.18);
+      g.fillRect(-11, -11, 22, 22);
+      g.x = Phaser.Math.Between(80, W - 80);
+      g.y = Phaser.Math.Between(80, H - 80);
+      g.vx = Phaser.Math.FloatBetween(-0.6, 0.6);
+      g.vy = Phaser.Math.FloatBetween(-0.6, 0.6);
+      this.ghosts.push(g);
+    }
+  }
+
+  update() {
+    if (this.showingHowTo) return;
+    this.ghosts.forEach(g => {
+      g.x += g.vx; g.y += g.vy;
+      if (g.x < 40 || g.x > W - 40) g.vx *= -1;
+      if (g.y < 40 || g.y > H - 40) g.vy *= -1;
+    });
+  }
+}
+
+// ─────────────────────────────────────────────
+//  GAME SCENE
+// ─────────────────────────────────────────────
+class GameScene extends Phaser.Scene {
+  constructor() { super('GameScene'); }
+
+  create() {
+    // State
+    this.score         = 0;
+    this.wave          = 0;
+    this.hp            = 5;
+    this.maxHp         = 5;
+    this.invincible    = false;
+    this.powerup       = null;   // 'speed' | 'rapidfire' | 'tripleshot' | 'freeze' | null
+    this.powerupMs     = 0;
+    this.shielded      = false;  // absorbs next hit
+    this.freezeMs      = 0;      // enemies slow while > 0
+    this.fireRateMs    = 220;
+    this.lastFired     = 0;
+    this.dead          = false;
+    this.enemiesLeft   = 0;
+    this.waveActive    = false;
+    this.sfx           = new SFX();
+
+    this._buildArena();
+
+    // Object groups
+    this.bulletGrp  = this.add.group();
+    this.enemyGrp   = this.add.group();
+    this.pickupGrp  = this.add.group();
+    this.particleGrp= this.add.group();
+
+    this._buildPlayer();
+    this._buildHUD();
+
+    this.keys = this.input.keyboard.addKeys({
+      up:    Phaser.Input.Keyboard.KeyCodes.W,
+      down:  Phaser.Input.Keyboard.KeyCodes.S,
+      left:  Phaser.Input.Keyboard.KeyCodes.A,
+      right: Phaser.Input.Keyboard.KeyCodes.D,
+    });
+
+    this.input.on('pointerdown', () => { if (!this.dead) this._fire(); });
+    this.time.delayedCall(800, () => this._nextWave());
+  }
+
+  // ── ARENA ──────────────────────────────────
+  _buildArena() {
+    this.add.rectangle(W / 2, H / 2, W, H, 0x020810);
+
+    // Grid
+    const g = this.add.graphics();
+    g.lineStyle(1, 0x070f1e, 1);
+    for (let x = WALL; x <= W - WALL; x += 40) g.lineBetween(x, WALL, x, H - WALL);
+    for (let y = WALL; y <= H - WALL; y += 40) g.lineBetween(WALL, y, W - WALL, y);
+
+    // Border glow (outer)
+    const b = this.add.graphics();
+    b.lineStyle(1, 0x00ffff, 0.15);
+    b.strokeRect(WALL - 6, WALL - 6, W - (WALL - 6) * 2, H - (WALL - 6) * 2);
+    // Border solid
+    b.lineStyle(2, 0x00ccdd, 0.85);
+    b.strokeRect(WALL, WALL, W - WALL * 2, H - WALL * 2);
+
+    // Corner squares
+    [[WALL, WALL],[W-WALL,WALL],[WALL,H-WALL],[W-WALL,H-WALL]].forEach(([x,y]) => {
+      b.lineStyle(2, 0x00ffff, 1);
+      b.strokeRect(x - 7, y - 7, 14, 14);
+    });
+  }
+
+  // ── PLAYER ────────────────────────────────
+  _buildPlayer() {
+    this.shieldG = this.add.graphics().setDepth(3);
+    this.player  = this.add.graphics().setDepth(4);
+    this.player.x = W / 2;
+    this.player.y = H / 2;
+    this._drawPlayer(false);
+  }
+
+  _drawPlayer(hit) {
+    this.player.clear();
+    const c = hit ? 0xff3333 : 0x00eeff;
+    this.player.fillStyle(c, 1);
+    // Body triangle
+    this.player.fillTriangle(0, -17, -11, 13, 11, 13);
+    // Inner detail
+    this.player.fillStyle(hit ? 0xff8888 : 0x88ffff, 0.35);
+    this.player.fillCircle(0, 2, 10);
+    // Outline
+    this.player.lineStyle(1.5, hit ? 0xff9999 : 0x55ffff, 0.7);
+    this.player.strokeTriangle(0, -17, -11, 13, 11, 13);
+  }
+
+  // ── SHOOTING ──────────────────────────────
+  _fire() {
+    const now  = this.time.now;
+    const rate = this.powerup === 'rapidfire' ? this.fireRateMs * 0.45 : this.fireRateMs;
+    if (now - this.lastFired < rate) return;
+    this.lastFired = now;
+
+    const baseAngle = Phaser.Math.Angle.Between(
+      this.player.x, this.player.y,
+      this.input.mousePointer.x, this.input.mousePointer.y
+    );
+
+    // Triple shot fires 3 bullets in a spread; otherwise single
+    const angles = this.powerup === 'tripleshot'
+      ? [baseAngle - 0.28, baseAngle, baseAngle + 0.28]
+      : [baseAngle];
+
+    angles.forEach(angle => {
+      const b = this.add.graphics();
+      if (this.powerup === 'tripleshot') {
+        b.fillStyle(0x00ff88, 1);   b.fillCircle(0, 0, 4);
+        b.fillStyle(0x00ff88, 0.3); b.fillCircle(0, 0, 7);
+      } else {
+        b.fillStyle(0xffffff, 1);   b.fillCircle(0, 0, 4);
+        b.fillStyle(0x00ffff, 0.4); b.fillCircle(0, 0, 7);
+      }
+      b.x    = this.player.x + Math.cos(angle) * 18;
+      b.y    = this.player.y + Math.sin(angle) * 18;
+      b.vx   = Math.cos(angle) * 520;
+      b.vy   = Math.sin(angle) * 520;
+      b.born = now;
+      this.bulletGrp.add(b);
+    });
+    this.sfx.shoot();
+  }
+
+  // ── ENEMIES ───────────────────────────────
+  _spawnEnemy(type) {
+    const side = Phaser.Math.Between(0, 3);
+    const pad  = 12;
+    let x, y;
+    switch (side) {
+      case 0: x = Phaser.Math.Between(WALL+pad, W-WALL-pad); y = WALL + pad; break;
+      case 1: x = Phaser.Math.Between(WALL+pad, W-WALL-pad); y = H-WALL-pad; break;
+      case 2: x = WALL+pad; y = Phaser.Math.Between(WALL+pad, H-WALL-pad); break;
+      default:x = W-WALL-pad;y = Phaser.Math.Between(WALL+pad, H-WALL-pad); break;
+    }
+
+    const e      = this.add.graphics();
+    e.eType      = type;
+    e.x          = x;
+    e.y          = y;
+    e.vx         = 0;
+    e.vy         = 0;
+    e.zigTimer   = 0;
+    e.alpha      = 0;
+
+    const sc = 1 + (this.wave - 1) * 0.06;
+
+    switch (type) {
+      case 'grunt':
+        e.hp = Math.ceil(2 * sc); e.maxHp = e.hp;
+        e.spd = Math.min(115, 72 + this.wave * 4);
+        e.pts = 10; e.radius = 13;
+        e.fillStyle(0xff3333, 1);
+        e.fillRect(-12, -12, 24, 24);
+        e.fillStyle(0xcc0000, 0.6);
+        e.fillRect(-8, -8, 16, 16);
+        e.lineStyle(1.5, 0xff7777, 0.9);
+        e.strokeRect(-12, -12, 24, 24);
+        break;
+      case 'runner':
+        e.hp = Math.ceil(1 * sc); e.maxHp = e.hp;
+        e.spd = Math.min(210, 140 + this.wave * 6);
+        e.pts = 20; e.radius = 11;
+        e.fillStyle(0xff8800, 1);
+        e.fillTriangle(0, -14, -9, 10, 9, 10);
+        e.lineStyle(1.5, 0xffaa44, 0.9);
+        e.strokeTriangle(0, -14, -9, 10, 9, 10);
+        break;
+      case 'tank':
+        e.hp = Math.ceil(10 * sc); e.maxHp = e.hp;
+        e.spd = Math.min(60, 36 + this.wave * 2);
+        e.pts = 50; e.radius = 24;
+        e.fillStyle(0xaa0000, 1);
+        e.fillCircle(0, 0, 22);
+        e.fillStyle(0xff2222, 0.4);
+        e.fillCircle(0, 0, 28);
+        e.lineStyle(3, 0xff5555, 1);
+        e.strokeCircle(0, 0, 22);
+        break;
+    }
+
+    this.tweens.add({ targets: e, alpha: 1, duration: 280 });
+    this.enemyGrp.add(e);
+    this.enemiesLeft++;
+  }
+
+  _hitEnemy(e, dmg = 1) {
+    e.hp -= dmg;
+    this.sfx.hit();
+    this.tweens.add({
+      targets: e, alpha: 0.25, duration: 70, yoyo: true,
+      onComplete: () => { if (e.active) e.alpha = 1; }
+    });
+    if (e.hp <= 0) this._killEnemy(e);
+  }
+
+  _killEnemy(e) {
+    this.score += e.pts;
+    this.enemiesLeft--;
+    this._burst(e.x, e.y, e.eType === 'tank' ? 20 : 9);
+    this.sfx.explode();
+    if (e.eType === 'tank' || Math.random() < 0.38) this._dropPickup(e.x, e.y);
+    e.destroy();
+    this._refreshHUD();
+    if (this.enemiesLeft <= 0 && this.waveActive) {
+      this.waveActive = false;
+      this._waveCleared();
+    }
+  }
+
+  // ── PARTICLES ─────────────────────────────
+  _burst(ox, oy, n) {
+    for (let i = 0; i < n; i++) {
+      const p  = this.add.graphics();
+      const c  = Phaser.Math.RND.pick([0xff4422, 0xff8800, 0xffcc00, 0xff2200]);
+      const sz = Phaser.Math.Between(2, 7);
+      p.fillStyle(c, 1);
+      p.fillRect(-sz/2, -sz/2, sz, sz);
+      p.x  = ox + Phaser.Math.Between(-12, 12);
+      p.y  = oy + Phaser.Math.Between(-12, 12);
+      const ang = Math.random() * Math.PI * 2;
+      const spd = Phaser.Math.Between(60, 220);
+      p.vx   = Math.cos(ang) * spd;
+      p.vy   = Math.sin(ang) * spd;
+      p.life = 1;
+      this.particleGrp.add(p);
+    }
+  }
+
+  // ── PICKUPS ───────────────────────────────
+  _dropPickup(ox, oy) {
+    // Weighted random type selection
+    const r = Math.random();
+    let type;
+    if      (r < 0.20) type = 'health';
+    else if (r < 0.37) type = 'shield';
+    else if (r < 0.51) type = 'speed';
+    else if (r < 0.64) type = 'rapidfire';
+    else if (r < 0.77) type = 'tripleshot';
+    else if (r < 0.90) type = 'freeze';
+    else               type = 'nuke';
+
+    const p   = this.add.graphics();
+    p.pType   = type;
+    p.x       = ox;
+    p.y       = oy;
+
+    switch (type) {
+      case 'health':
+        // Green cross
+        p.fillStyle(0x00ff66, 1);
+        p.fillRect(-8, -3, 16, 6);
+        p.fillRect(-3, -8, 6, 16);
+        p.lineStyle(1.5, 0x88ffaa, 0.8);
+        p.strokeRect(-11, -11, 22, 22);
+        break;
+
+      case 'shield':
+        // Cyan hexagon outline
+        p.lineStyle(3, 0x00ffff, 1);
+        p.strokeCircle(0, 0, 12);
+        p.lineStyle(1.5, 0x88ffff, 0.7);
+        p.strokeCircle(0, 0, 8);
+        p.fillStyle(0x00ffff, 0.25);
+        p.fillCircle(0, 0, 12);
+        break;
+
+      case 'speed':
+        // Yellow double chevron
+        p.fillStyle(0xffee00, 1);
+        p.fillTriangle(-2, -11, -10, 8, 6, 8);
+        p.fillTriangle(4,  -11,  -4, 8, 12, 8);
+        break;
+
+      case 'rapidfire':
+        // Orange double bullet
+        p.fillStyle(0xff6600, 1);
+        p.fillRect(-12, -3, 9, 6);
+        p.fillRect(3,   -3, 9, 6);
+        p.fillTriangle(12, 0, 8, -5, 8, 5);
+        break;
+
+      case 'tripleshot':
+        // Green triple arrow fan
+        p.fillStyle(0x00ff88, 1);
+        p.fillTriangle(0, -13,  -4, 4, 4, 4);
+        p.fillStyle(0x00ff88, 0.7);
+        p.fillTriangle(-9, -8, -13, 7, -1, 7);
+        p.fillTriangle( 9, -8,   1, 7, 13, 7);
+        break;
+
+      case 'freeze':
+        // Ice-blue snowflake (cross + diagonals)
+        p.lineStyle(2.5, 0x44aaff, 1);
+        p.lineBetween(-11, 0, 11, 0);
+        p.lineBetween(0, -11, 0, 11);
+        p.lineBetween(-8, -8, 8, 8);
+        p.lineBetween(8, -8, -8, 8);
+        p.fillStyle(0x88ddff, 0.9);
+        p.fillCircle(0, 0, 3);
+        break;
+
+      case 'nuke':
+        // Magenta starburst
+        p.fillStyle(0xff44ff, 1);
+        for (let i = 0; i < 8; i++) {
+          const a = (i / 8) * Math.PI * 2;
+          const bx = Math.cos(a) * 12, by = Math.sin(a) * 12;
+          const lx = Math.cos(a + 0.4) * 5, ly = Math.sin(a + 0.4) * 5;
+          const rx = Math.cos(a - 0.4) * 5, ry = Math.sin(a - 0.4) * 5;
+          p.fillTriangle(bx, by, lx, ly, rx, ry);
+        }
+        p.fillStyle(0xffffff, 0.9);
+        p.fillCircle(0, 0, 4);
+        break;
+    }
+
+    this.tweens.add({ targets: p, scaleX: 1.25, scaleY: 1.25, duration: 480, yoyo: true, repeat: -1 });
+    this.time.delayedCall(9000, () => { if (p.active) p.destroy(); });
+    this.pickupGrp.add(p);
+  }
+
+  _collectPickup(p) {
+    this.sfx.pickup();
+    const label = {
+      health:'+ 1 HP', shield:'SHIELD!', speed:'SPEED!',
+      rapidfire:'RAPID FIRE!', tripleshot:'TRIPLE SHOT!',
+      freeze:'FREEZE!', nuke:'NUKE!'
+    };
+    const color = {
+      health:'#00ff66', shield:'#00ffff', speed:'#ffee00',
+      rapidfire:'#ff8800', tripleshot:'#00ff88',
+      freeze:'#44aaff', nuke:'#ff44ff'
+    };
+    this._floatText(p.x, p.y, label[p.pType], color[p.pType]);
+
+    switch (p.pType) {
+      case 'health':
+        this.hp = Math.min(this.maxHp, this.hp + 1);
+        break;
+
+      case 'shield':
+        this.shielded = true;
+        this.sfx.shield();
+        break;
+
+      case 'speed':
+      case 'rapidfire':
+      case 'tripleshot':
+        this.powerup   = p.pType;
+        this.powerupMs = 9000;
+        break;
+
+      case 'freeze':
+        this.freezeMs = 6000;
+        this.powerup  = 'freeze';
+        this.powerupMs= 6000;
+        this.sfx.freeze();
+        // brief blue flash over arena to signal freeze
+        const fflash = this.add.rectangle(W/2, H/2, W, H, 0x4488ff).setDepth(50).setAlpha(0.25);
+        this.tweens.add({ targets: fflash, alpha: 0, duration: 400,
+          onComplete: () => fflash.destroy() });
+        break;
+
+      case 'nuke':
+        this.sfx.nuke();
+        const flash = this.add.rectangle(W/2, H/2, W, H, 0xffffff).setDepth(50).setAlpha(0.85);
+        this.tweens.add({ targets: flash, alpha: 0, duration: 600,
+          onComplete: () => flash.destroy() });
+        // Kill all enemies — copy array first to avoid mutation mid-loop
+        [...this.enemyGrp.getChildren()].forEach(e => { if (e.active) this._killEnemy(e); });
+        break;
+    }
+    p.destroy();
+    this._refreshHUD();
+  }
+
+  _floatText(x, y, msg, col) {
+    const t = this.add.text(x, y, msg, {
+      fontFamily: '"Press Start 2P"', fontSize: '9px', color: col
+    }).setOrigin(0.5).setDepth(20);
+    this.tweens.add({ targets: t, y: y - 55, alpha: 0, duration: 1100,
+      onComplete: () => t.destroy() });
+  }
+
+  // ── WAVES ─────────────────────────────────
+  _nextWave() {
+    if (this.dead) return;
+    this.wave++;
+    this.waveActive  = true;
+    this.enemiesLeft = 0;
+    this._announceWave();
+    this.sfx.wave();
+
+    const total = 4 + this.wave * 3;
+    let spawned = 0;
+    const go = () => {
+      if (this.dead || spawned >= total) return;
+      let t = 'grunt';
+      const r = Math.random();
+      if      (this.wave >= 4 && r < 0.18) t = 'tank';
+      else if (this.wave >= 3 && r < 0.42) t = 'runner';
+      this._spawnEnemy(t);
+      spawned++;
+      this.time.delayedCall(Math.max(180, 550 - this.wave * 22), go);
+    };
+    this.time.delayedCall(1400, go);
+    this._refreshHUD();
+  }
+
+  _announceWave() {
+    const t = this.add.text(W/2, H/2, `WAVE ${this.wave}`, {
+      fontFamily: '"Press Start 2P"', fontSize: '34px',
+      color: '#00ffff', stroke: '#002233', strokeThickness: 7
+    }).setOrigin(0.5).setDepth(15);
+    this.tweens.add({ targets: t, scaleX: 1.4, scaleY: 1.4, alpha: 0,
+      duration: 1400, ease: 'Power2', onComplete: () => t.destroy() });
+  }
+
+  _waveCleared() {
+    const t = this.add.text(W/2, H/2, 'WAVE CLEAR!', {
+      fontFamily: '"Press Start 2P"', fontSize: '26px',
+      color: '#00ff66', stroke: '#003311', strokeThickness: 5
+    }).setOrigin(0.5).setDepth(15);
+    this.tweens.add({
+      targets: t, y: H/2 - 70, alpha: 0, duration: 1200, ease: 'Power2',
+      onComplete: () => { t.destroy(); this._countdown(3); }
+    });
+  }
+
+  _countdown(n) {
+    if (this.dead) return;
+    if (n <= 0) { this._nextWave(); return; }
+    const t = this.add.text(W/2, H/2, `${n}`, {
+      fontFamily: '"Press Start 2P"', fontSize: '52px',
+      color: '#ffffff', stroke: '#000000', strokeThickness: 5
+    }).setOrigin(0.5).setDepth(15);
+    this.tweens.add({ targets: t, scaleX: 0.4, scaleY: 0.4, alpha: 0,
+      duration: 900, onComplete: () => t.destroy() });
+    this.time.delayedCall(1000, () => this._countdown(n - 1));
+  }
+
+  // ── PLAYER DAMAGE ─────────────────────────
+  _hurtPlayer() {
+    if (this.invincible || this.dead) return;
+
+    // Shield absorbs the hit
+    if (this.shielded) {
+      this.shielded = false;
+      this.sfx.hurt();
+      this.cameras.main.shake(150, 0.006);
+      // Shield-break flash
+      const sflash = this.add.graphics().setDepth(50);
+      sflash.lineStyle(4, 0x00ffff, 1);
+      sflash.strokeCircle(this.player.x, this.player.y, 32);
+      this.tweens.add({ targets: sflash, alpha: 0, duration: 350,
+        onComplete: () => sflash.destroy() });
+      this._refreshHUD();
+      return;
+    }
+
+    this.hp--;
+    this.invincible = true;
+    this._drawPlayer(true);
+    this.time.delayedCall(140, () => this._drawPlayer(false));
+    this.cameras.main.shake(280, 0.013);
+    this.sfx.hurt();
+    this._refreshHUD();
+    this.time.delayedCall(850, () => { this.invincible = false; });
+    if (this.hp <= 0) this._die();
+  }
+
+  _die() {
+    this.dead = true;
+    this._burst(this.player.x, this.player.y, 28);
+    this.sfx.explode();
+    this.player.destroy();
+    this.time.delayedCall(1600, () =>
+      this.scene.start('GameOverScene', { score: this.score, wave: this.wave })
+    );
+  }
+
+  // ── HUD ───────────────────────────────────
+  _buildHUD() {
+    this.hudG       = this.add.graphics().setDepth(10);
+    this.scoreTxt   = this.add.text(W - 14, 13, '', {
+      fontFamily:'"Press Start 2P"', fontSize:'10px', color:'#ffffff'
+    }).setOrigin(1, 0).setDepth(10);
+    this.waveTxt    = this.add.text(W - 14, 29, '', {
+      fontFamily:'"Press Start 2P"', fontSize:'10px', color:'#00ddff'
+    }).setOrigin(1, 0).setDepth(10);
+    this.powerTxt   = this.add.text(14, H - 28, '', {
+      fontFamily:'"Press Start 2P"', fontSize:'8px', color:'#ffee00'
+    }).setDepth(10);
+    this.powerBarG  = this.add.graphics().setDepth(10);
+    this._refreshHUD();
+  }
+
+  _refreshHUD() {
+    // Hearts
+    this.hudG.clear();
+    for (let i = 0; i < this.maxHp; i++) {
+      const x = 14 + i * 23, y = 15;
+      this.hudG.fillStyle(i < this.hp ? 0xff3344 : 0x3a1120, 1);
+      this.hudG.fillRect(x,   y,   9, 9);
+      this.hudG.fillRect(x+2, y-3, 5, 5);
+      this.hudG.fillRect(x-2, y-3, 5, 5);
+      // tiny highlight
+      if (i < this.hp) {
+        this.hudG.fillStyle(0xff88aa, 1);
+        this.hudG.fillRect(x+1, y+1, 3, 2);
+      }
+    }
+
+    this.scoreTxt.setText(`SCORE  ${this.score}`);
+    this.waveTxt.setText(`WAVE   ${this.wave}`);
+
+    // Shield indicator (shown beside hearts when active)
+    if (this.shielded) {
+      const sx = 14 + this.maxHp * 23 + 8, sy = 12;
+      this.hudG.lineStyle(2, 0x00ffff, 1);
+      this.hudG.strokeCircle(sx + 6, sy + 6, 7);
+      this.hudG.fillStyle(0x00ffff, 0.2);
+      this.hudG.fillCircle(sx + 6, sy + 6, 7);
+    }
+
+    // Timed powerup bar
+    this.powerBarG.clear();
+    if (this.powerup) {
+      const labels = { speed:'SPEED BOOST', rapidfire:'RAPID FIRE',
+                       tripleshot:'TRIPLE SHOT', freeze:'FREEZE' };
+      const cols   = { speed:'#ffee00', rapidfire:'#ff8800',
+                       tripleshot:'#00ff88', freeze:'#44aaff' };
+      const bcs    = { speed:0xffee00, rapidfire:0xff8800,
+                       tripleshot:0x00ff88, freeze:0x44aaff };
+      const maxMs  = this.powerup === 'freeze' ? 6000 : 9000;
+      this.powerTxt.setText(labels[this.powerup] || '').setColor(cols[this.powerup] || '#ffffff');
+      this.powerBarG.fillStyle(0x222222, 0.85);
+      this.powerBarG.fillRect(14, H - 14, 140, 5);
+      this.powerBarG.fillStyle(bcs[this.powerup] || 0xffffff, 1);
+      this.powerBarG.fillRect(14, H - 14, 140 * (this.powerupMs / maxMs), 5);
+    } else {
+      this.powerTxt.setText('');
+    }
+  }
+
+  // ── MAIN LOOP ─────────────────────────────
+  update(time, delta) {
+    if (this.dead) return;
+    const dt = delta / 1000;
+
+    // ─ Player movement
+    let vx = 0, vy = 0;
+    const spd = this.powerup === 'speed' ? 310 : 205;
+    if (this.keys.left.isDown)  vx -= spd;
+    if (this.keys.right.isDown) vx += spd;
+    if (this.keys.up.isDown)    vy -= spd;
+    if (this.keys.down.isDown)  vy += spd;
+    if (vx && vy) { vx *= 0.7071; vy *= 0.7071; }
+
+    this.player.x = Phaser.Math.Clamp(this.player.x + vx * dt, WALL + 16, W - WALL - 16);
+    this.player.y = Phaser.Math.Clamp(this.player.y + vy * dt, WALL + 16, H - WALL - 16);
+
+    // Rotate toward mouse
+    this.player.rotation = Phaser.Math.Angle.Between(
+      this.player.x, this.player.y,
+      this.input.mousePointer.x, this.input.mousePointer.y
+    ) + Math.PI / 2;
+
+    // Hold to shoot
+    if (this.input.mousePointer.isDown) this._fire();
+
+    // ─ Bullets
+    const deadBullets = [];
+    this.bulletGrp.getChildren().forEach(b => {
+      b.x += b.vx * dt;
+      b.y += b.vy * dt;
+      if (b.x < WALL || b.x > W-WALL || b.y < WALL || b.y > H-WALL || time - b.born > 1600) {
+        deadBullets.push(b); return;
+      }
+      this.enemyGrp.getChildren().forEach(e => {
+        if (!e.active || deadBullets.includes(b)) return;
+        if (Phaser.Math.Distance.Between(b.x, b.y, e.x, e.y) < e.radius) {
+          deadBullets.push(b);
+          this._hitEnemy(e);
+        }
+      });
+    });
+    deadBullets.forEach(b => b.destroy());
+
+    // ─ Enemy movement & contact
+    const frozen = this.freezeMs > 0;
+    const freezeMult = frozen ? 0.25 : 1;
+    this.enemyGrp.getChildren().forEach(e => {
+      if (!e.active) return;
+      const dx = this.player.x - e.x;
+      const dy = this.player.y - e.y;
+      const d  = Math.sqrt(dx*dx + dy*dy) || 1;
+      const spd = e.spd * freezeMult;
+
+      if (e.eType === 'runner') {
+        e.zigTimer += delta;
+        const zz  = Math.sin(e.zigTimer * 0.006) * 90 * freezeMult;
+        const px  = -dy / d, py = dx / d;
+        e.vx = (dx/d) * spd + px * zz;
+        e.vy = (dy/d) * spd + py * zz;
+      } else {
+        e.vx = (dx/d) * spd;
+        e.vy = (dy/d) * spd;
+      }
+
+      e.x = Phaser.Math.Clamp(e.x + e.vx * dt, WALL + 12, W-WALL-12);
+      e.y = Phaser.Math.Clamp(e.y + e.vy * dt, WALL + 12, H-WALL-12);
+      e.rotation = Math.atan2(e.vy, e.vx) + Math.PI / 2;
+
+      // Tint frozen enemies blue by overlaying a semi-transparent rect
+      if (frozen) { e.alpha = 0.65; } else { if (e.alpha < 1) e.alpha = 1; }
+
+      if (Phaser.Math.Distance.Between(e.x, e.y, this.player.x, this.player.y) < e.radius + 14) {
+        this._hurtPlayer();
+      }
+    });
+
+    // ─ Pickup collection
+    this.pickupGrp.getChildren().forEach(p => {
+      if (!p.active) return;
+      if (Phaser.Math.Distance.Between(p.x, p.y, this.player.x, this.player.y) < 28)
+        this._collectPickup(p);
+    });
+
+    // ─ Particles
+    const deadP = [];
+    this.particleGrp.getChildren().forEach(p => {
+      p.x    += p.vx * dt;
+      p.y    += p.vy * dt;
+      p.vx   *= 0.90;
+      p.vy   *= 0.90;
+      p.life -= dt * 1.8;
+      p.alpha = Math.max(0, p.life);
+      if (p.life <= 0) deadP.push(p);
+    });
+    deadP.forEach(p => p.destroy());
+
+    // ─ Timed powerup countdown
+    if (this.powerup) {
+      this.powerupMs -= delta;
+      if (this.powerupMs <= 0) {
+        this.powerup  = null;
+        this.powerupMs = 0;
+        this.freezeMs  = 0;
+      }
+      this._refreshHUD();
+    }
+
+    // ─ Freeze timer (synced with powerupMs but tracked separately for enemy logic)
+    if (this.freezeMs > 0) this.freezeMs -= delta;
+
+    // ─ Shield visual (pulsing ring around player)
+    this.shieldG.clear();
+    if (this.shielded) {
+      const pulse = 0.55 + Math.sin(time * 0.007) * 0.45;
+      this.shieldG.lineStyle(3, 0x00ffff, pulse);
+      this.shieldG.strokeCircle(this.player.x, this.player.y, 30);
+      this.shieldG.lineStyle(1, 0x88ffff, pulse * 0.5);
+      this.shieldG.strokeCircle(this.player.x, this.player.y, 36);
+    }
+  }
+}
+
+// ─────────────────────────────────────────────
+//  GAME OVER SCENE
+// ─────────────────────────────────────────────
+class GameOverScene extends Phaser.Scene {
+  constructor() { super('GameOverScene'); }
+
+  init(d) { this.finalScore = d.score || 0; this.finalWave = d.wave || 1; }
+
+  create() {
+    this.add.rectangle(W/2, H/2, W, H, 0x020810);
+
+    // Scanlines
+    const s = this.add.graphics();
+    s.lineStyle(1, 0x000000, 0.35);
+    for (let y = 0; y < H; y += 4) s.lineBetween(0, y, W, y);
+
+    // Decorative border
+    const b = this.add.graphics();
+    b.lineStyle(2, 0xff3333, 0.5);
+    b.strokeRect(30, 30, W-60, H-60);
+    b.lineStyle(1, 0xff3333, 0.2);
+    b.strokeRect(22, 22, W-44, H-44);
+
+    this.add.text(W/2, 110, 'GAME', {
+      fontFamily:'"Press Start 2P"', fontSize:'52px',
+      color:'#ff2222', stroke:'#330000', strokeThickness:8
+    }).setOrigin(0.5);
+    this.add.text(W/2, 180, 'OVER', {
+      fontFamily:'"Press Start 2P"', fontSize:'52px',
+      color:'#ff6644', stroke:'#330000', strokeThickness:8
+    }).setOrigin(0.5);
+
+    this.add.text(W/2, 268, `SCORE`, {
+      fontFamily:'"Press Start 2P"', fontSize:'10px', color:'#889aaa'
+    }).setOrigin(0.5);
+    this.add.text(W/2, 294, `${this.finalScore}`, {
+      fontFamily:'"Press Start 2P"', fontSize:'28px', color:'#ffffff'
+    }).setOrigin(0.5);
+
+    this.add.text(W/2, 348, `WAVES SURVIVED: ${this.finalWave}`, {
+      fontFamily:'"Press Start 2P"', fontSize:'12px', color:'#00ddff'
+    }).setOrigin(0.5);
+
+    // Rank
+    let rank = 'ROOKIE';
+    if (this.finalScore >  300) rank = 'SOLDIER';
+    if (this.finalScore >  900) rank = 'VETERAN';
+    if (this.finalScore > 2000) rank = 'ELITE';
+    if (this.finalScore > 4000) rank = 'LEGEND';
+
+    const rankColors = {
+      ROOKIE:'#aabbcc', SOLDIER:'#88ff88', VETERAN:'#ffdd00',
+      ELITE:'#ff8800', LEGEND:'#ff44ff'
+    };
+
+    this.add.text(W/2, 390, `RANK: ${rank}`, {
+      fontFamily:'"Press Start 2P"', fontSize:'14px', color: rankColors[rank]
+    }).setOrigin(0.5);
+
+    const retry = this.add.text(W/2, 460, '— CLICK TO RETRY —', {
+      fontFamily:'"Press Start 2P"', fontSize:'13px', color:'#00ff88'
+    }).setOrigin(0.5);
+    this.tweens.add({ targets: retry, alpha: 0, duration: 550, yoyo: true, repeat: -1 });
+
+    this.add.text(W/2, 500, 'M  ·  MAIN MENU', {
+      fontFamily:'"Press Start 2P"', fontSize:'9px', color:'#445566'
+    }).setOrigin(0.5);
+
+    this.add.text(W/2, H - 18, 'BUILT BY M ADHITYA  ·  REWRITE LABS', {
+      fontFamily:'"Press Start 2P"', fontSize:'7px', color:'#223344'
+    }).setOrigin(0.5);
+
+    this.input.once('pointerdown', () => this.scene.start('GameScene'));
+    this.input.keyboard.once('keydown-M', () => this.scene.start('MenuScene'));
+  }
+}
+
+// ─────────────────────────────────────────────
+//  BOOT
+// ─────────────────────────────────────────────
+const config = {
+  type: Phaser.CANVAS,
+  width:  W,
+  height: H,
+  backgroundColor: '#020810',
+  scene:  [MenuScene, GameScene, GameOverScene],
+  scale: {
+    mode:       Phaser.Scale.FIT,
+    autoCenter: Phaser.Scale.CENTER_BOTH,
+  },
+};
+
+// Wait for Press Start 2P to load before booting
+document.fonts.load('16px "Press Start 2P"').finally(() => new Phaser.Game(config));
+</script>
+</body>
+</html>
